@@ -1,180 +1,319 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:students_reminder/src/features/auth/login_page.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:students_reminder/src/models/app_user.dart';
+import 'package:students_reminder/src/models/attendance_day.dart';
 import 'package:students_reminder/src/services/auth_service.dart';
-import 'package:students_reminder/src/services/user_service.dart';
-import 'package:students_reminder/src/shared/routes.dart';
+import 'package:students_reminder/src/services/provider.dart';
+import 'package:students_reminder/src/models/attendance_stats.dart'
+    as stats_model;
 
-class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+import 'edit_profile_page.dart';
+import 'widgets/logout_bottom_sheet.dart';
 
-  @override
-  State<ProfilePage> createState() => _ProfilePageState();
-}
+final userUidProvider = Provider<String>((ref) {
+  return FirebaseAuth.instance.currentUser!.uid;
+});
 
-class _ProfilePageState extends State<ProfilePage> {
-  Future<void> _onLogout(BuildContext context) async {
-    try {
-      //Confirm first
-      final safeToLogout = await showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Logout'),
-          content: Text('Are you sure you want to log out?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text('Yes'),
-            ),
-          ],
-        ),
-      );
-      if (safeToLogout != true) return;
-      await AuthService.instance.logout();
-      MaterialPageRoute(builder: (_) => const LoginPage());
-      // if (mounted) Navigator.pushReplacementNamed(context, AppRoutes.login);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Login Failed: $e')));
-      }
-    }
-  }
+final attendanceStatsProvider = StreamProvider<stats_model.AttendanceStats>((
+  ref,
+) {
+  final repo = ref.watch(attendanceRepoProvider);
+  final uid = ref.watch(userUidProvider);
+  return repo.watchUserStats(uid);
+});
 
-  //Update Profile
-  Future<void> _updateProfile() async {
-    setState(() => _busy = true);
-    try {
-      final uid = AuthService.instance.currentUser!.uid;
-      await UserService.instance.updateMyProfile(
-        uid,
-        phone: _phone.text.trim(),
-        bio: _bio.text.trim(),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Profile updated!')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+class ProfilePage extends ConsumerWidget {
+  final AppUser user;
 
-  //Upload/Select image
-  Future<void> _onPickPhoto() async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 85,
-    );
-    if (file == null) return;
-    final uid = AuthService.instance.currentUser!.uid;
-    await UserService.instance.uploadProfilePhoto(
-      uid: uid,
-      file: File(file.path),
-    );
-  }
-
-  final _bio = TextEditingController();
-  final _phone = TextEditingController();
-  final _firstName = TextEditingController();
-  final _lastName = TextEditingController();
-
-  String? _photoUrl;
-  bool _busy = false;
+  const ProfilePage({super.key, required this.user});
 
   @override
-  void initState() {
-    super.initState();
-    final uid = AuthService.instance.currentUser!.uid;
-    UserService.instance.getUser(uid).listen((doc) {
-      final data = doc.data();
-      if (data != null && mounted) {
-        _firstName.text = (data['firstName'] ?? '') as String;
-        _lastName.text = (data['lastName'] ?? '') as String;
-        _bio.text = (data['bio'] ?? '') as String;
-        _phone.text = (data['phone'] ?? '') as String;
-        setState(() => _photoUrl = data['photoUrl'] as String?);
-      }
-    });
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final fullName = '${user.firstName} ${user.lastName}'.trim();
+    final name = fullName.isNotEmpty ? fullName : "Unknown User";
 
-  @override
-  Widget build(BuildContext context) {
-    final user = AuthService.instance.currentUser!;
+    final repo = ref.watch(attendanceRepoProvider);
+    final statsAsync = ref.watch(attendanceStatsProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text('My Profile'),
-        actions: [
-          IconButton(
-            onPressed: () => _onLogout(context),
-            icon: Icon(Icons.logout),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: EdgeInsets.all(16),
+      extendBody: true,
+      backgroundColor: Colors.black,
+      body: Column(
         children: [
-          CircleAvatar(
-            radius: 30,
-            backgroundImage: _photoUrl != null
-                ? NetworkImage(_photoUrl!)
-                : null,
-            child: _photoUrl == null ? Icon(Icons.person, size: 30) : null,
+          // Header with gradient background
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(24, 60, 24, 32),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF7C4DFF), Color(0xFF9C27B0)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+            ),
+            child: Column(
+              children: [
+                Stack(
+                  alignment: Alignment.bottomRight,
+                  children: [
+                    CircleAvatar(
+                      radius: 48,
+                      backgroundImage:
+                          (user.photoUrl != null && user.photoUrl!.isNotEmpty)
+                          ? NetworkImage(user.photoUrl!)
+                          : null,
+                      backgroundColor: Colors.white24,
+                      child: (user.photoUrl == null || user.photoUrl!.isEmpty)
+                          ? const Icon(
+                              Icons.person,
+                              size: 48,
+                              color: Colors.white70,
+                            )
+                          : null,
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.deepPurpleAccent.withValues(alpha: 0.9),
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      padding: const EdgeInsets.all(6),
+                      child: const Icon(
+                        Icons.camera_alt,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  user.email.isNotEmpty ? user.email : 'unknown@example.com',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                ),
+              ],
+            ),
           ),
-          TextButton.icon(
-            icon: Icon(Icons.camera_alt),
-            onPressed: _onPickPhoto,
-            label: Text('Change Image'),
-          ),
-          SizedBox(height: 12),
-          Text('Name: ${_firstName.text} ${_lastName.text} (set on register)'),
-          Text('Name: ${user.email}'),
-          SizedBox(height: 12),
-          TextField(
-            controller: _phone,
-            decoration: InputDecoration(labelText: 'Phone #'),
-          ),
-          SizedBox(height: 12),
-          TextField(
-            controller: _bio,
-            decoration: InputDecoration(labelText: 'Bio'),
-          ),
-          SizedBox(height: 14),
-          ElevatedButton(
-            onPressed: _busy ? null : _updateProfile,
-            child: _busy ? CircularProgressIndicator() : Text('Save/Update'),
-          ),
-          SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: () async {
-              await AuthService.instance.sendPasswordReset(user.email!);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Password reset email sent!')),
-                );
-              }
-            },
-            child: Text('Send Password reset email'),
-          ),
-          SizedBox(height: 12),
-          TextButton(
-            onPressed: () async {
-              await AuthService.instance.logout();
-            },
-            child: Text('Logout'),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _glassTile(
+                  context,
+                  icon: Icons.phone,
+                  title: "Phone",
+                  value: user.phone.isNotEmpty ? user.phone : 'N/A',
+                ),
+                if ((user.bio ?? '').isNotEmpty)
+                  _glassTile(
+                    context,
+                    icon: Icons.info_outline,
+                    title: "Bio",
+                    value: user.bio ?? '',
+                  ),
+                _glassTile(
+                  context,
+                  icon: Icons.school,
+                  title: "Group",
+                  value: user.courseGroup.isNotEmpty ? user.courseGroup : 'N/A',
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  "Today's Attendance",
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleMedium?.copyWith(color: Colors.white),
+                ),
+                const SizedBox(height: 8),
+                StreamBuilder<AttendanceDay?>(
+                  stream: repo.watchToday(),
+                  builder: (context, snapshot) {
+                    final today = snapshot.data;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Status: ${today?.status ?? 'Not marked'}",
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        Text(
+                          "Clock In: ${today?.clockInAt?.toLocal().toString().split('.').first ?? 'N/A'}",
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        Text(
+                          "Clock Out: ${today?.clockOutAt?.toLocal().toString().split('.').first ?? 'N/A'}",
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  "Attendance Stats",
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleMedium?.copyWith(color: Colors.white),
+                ),
+                const SizedBox(height: 8),
+                statsAsync.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (e, _) => const Text(
+                    "Error loading stats",
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  data: (stats) => _glassStatsRow(stats),
+                ),
+                const SizedBox(height: 24),
+                _glassButtonTile(
+                  context,
+                  icon: Icons.edit,
+                  label: "Edit Profile",
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const EditProfilePage(),
+                      ),
+                    );
+                  },
+                ),
+                _glassButtonTile(
+                  context,
+                  icon: Icons.settings,
+                  label: "Settings",
+                  onTap: () => debugPrint("Settings tapped"),
+                ),
+                _glassButtonTile(
+                  context,
+                  icon: Icons.logout,
+                  label: "Logout",
+                  onTap: () => _onLogout(context),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _glassTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String value,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white.withAlpha(13),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.purpleAccent),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelMedium?.copyWith(color: Colors.white70),
+                ),
+                Text(
+                  value,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _glassStatsRow(stats_model.AttendanceStats stats) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        _statBox("Present", stats.present, Colors.green),
+        _statBox("Late", stats.late, Colors.orange),
+        _statBox("Absent", stats.absent, Colors.red),
+      ],
+    );
+  }
+
+  Widget _statBox(String label, int value, Color color) {
+    return Column(
+      children: [
+        Text(
+          "$value",
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
+        Text(label, style: const TextStyle(color: Colors.white)),
+      ],
+    );
+  }
+
+  Widget _glassButtonTile(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        tileColor: Colors.white.withAlpha(13),
+        leading: Icon(icon, color: Colors.purpleAccent),
+        title: Text(label, style: const TextStyle(color: Colors.white)),
+        trailing: const Icon(
+          Icons.arrow_forward_ios,
+          color: Colors.white70,
+          size: 16,
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  Future<void> _onLogout(BuildContext context) async {
+    final result = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => const LogoutBottomSheet(),
+    );
+
+    if (result == true) {
+      await AuthService.instance.logout();
+      if (context.mounted) {
+        Navigator.pushNamedAndRemoveUntil(context, "/login", (_) => false);
+      }
+    }
   }
 }
